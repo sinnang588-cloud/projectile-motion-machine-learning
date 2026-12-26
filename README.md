@@ -21,7 +21,7 @@ The project investigates the relationship between initial velocity, launch angle
 - `phet_validation.py`: Conducts the PhET simulation comparison.
 - `plots.py`: Generates prediction and evaluation graphs.
 
-## Software Requirements
+Software Requirements
 
 Python 3 and the following libraries:
 
@@ -30,10 +30,10 @@ Python 3 and the following libraries:
 - Scikit-learn
 - Matplotlib
 
-## Execution
+Execution
 
 Run the main program from the project directory to generate the theoretical dataset, train the regression model, calculate evaluation metrics, and generate the corresponding graphs.
 
-## Reproducibility
+Reproducibility
 
 The source code is provided to support transparency and reproducibility of the computational methodology described in the research paper.
