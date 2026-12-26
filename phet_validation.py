@@ -5,8 +5,9 @@ from pathlib import Path
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
 from dataset import generate_dataset
-from model import train_model
 from physics import projectile_position
+from sklearn.ensemble import RandomForestRegressor
+from config import N_ESTIMATORS, RANDOM_STATE
 
 BASE = Path(__file__).parent
 OUTPUT = BASE / "output"
@@ -49,11 +50,23 @@ print(f"Training rows: {len(dataset)}")
 # ============================================================
 # 3. Train Random Forest
 # ============================================================
-
 print("\nTraining Random Forest...")
-model, _, _, _ = train_model(dataset)
+
+X_train = dataset[
+    ["velocity", "angle", "height0", "time"]
+]
+
+y_train = dataset[["x", "y"]]
+
+model = RandomForestRegressor(
+    n_estimators=N_ESTIMATORS,
+    random_state=RANDOM_STATE
+)
+
+model.fit(X_train, y_train)
 
 print("Model training complete.")
+print(f"Training rows used: {len(X_train)}")
 
 
 # ============================================================
@@ -83,16 +96,36 @@ y_theory = np.array(y_theory)
 # ============================================================
 
 inputs = pd.DataFrame({
-    "velocity": np.full(len(phet), 15),
-    "angle": np.full(len(phet), 45),
-    "height0": np.full(len(phet), 10),
+    "velocity": np.full(len(phet), 15.0),
+    "angle": np.full(len(phet), 45.0),
+    "height0": np.full(len(phet), 10.0),
     "time": phet["time"]
 })
+
+assert np.all(inputs["velocity"] == 15.0)
+assert np.all(inputs["angle"] == 45.0)
+assert np.all(inputs["height0"] == 10.0)
 
 prediction = model.predict(inputs)
 
 x_ml = prediction[:, 0]
 y_ml = prediction[:, 1]
+
+prediction_table = pd.DataFrame({
+    "Time (s)": phet["time"],
+    "PhET X (m)": phet["range"],
+    "ML X (m)": x_ml,
+    "PhET Y (m)": phet["height"],
+    "ML Y (m)": y_ml
+})
+
+prediction_table.to_csv(
+    OUTPUT / "corrected_phet_predictions.csv",
+    index=False
+)
+
+print("\nCorrected prediction table:")
+print(prediction_table.to_string(index=False))
 
 
 # ============================================================
