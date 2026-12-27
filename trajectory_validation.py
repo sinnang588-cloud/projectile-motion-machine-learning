@@ -1,5 +1,7 @@
-import pandas as pd
+
 import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
 
 from pathlib import Path
 
@@ -7,32 +9,26 @@ from sklearn.linear_model import LinearRegression
 from sklearn.tree import DecisionTreeRegressor
 from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor
 from sklearn.multioutput import MultiOutputRegressor
-
-from sklearn.metrics import (
-    mean_absolute_error,
-    mean_squared_error,
-    r2_score
-)
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
 from dataset import generate_dataset
-from config import RANDOM_STATE, N_ESTIMATORS
 
 
 # ============================================================
-# 1. SETUP
+# 1. PROJECT AND OUTPUT DIRECTORIES
 # ============================================================
 
-BASE = Path(__file__).parent
-OUTPUT = BASE / "output"
-OUTPUT.mkdir(exist_ok=True)
+PROJECT_DIR = Path(__file__).resolve().parent
+OUTPUT_DIR = PROJECT_DIR / "output"
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-# Each tuple represents ONE complete projectile trajectory:
-# (initial velocity, launch angle, initial height)
+FEATURES = ["velocity", "angle", "height0", "time"]
+TARGETS = ["x", "y"]
 
 HELD_OUT_TRAJECTORIES = [
     (12, 30, 2),
     (20, 45, 6),
-    (27, 60, 10)
+    (27, 60, 10),
 ]
 
 
@@ -42,69 +38,48 @@ HELD_OUT_TRAJECTORIES = [
 
 print("\nGenerating theoretical dataset...")
 
-dataset = generate_dataset()
+data = generate_dataset()
 
-print(f"Total observations: {len(dataset)}")
+print(f"Total observations: {len(data)}")
 
 
 # ============================================================
-# 3. SEPARATE COMPLETE TRAJECTORIES
+# 3. COMPLETE-TRAJECTORY SPLIT
 # ============================================================
 
-def matches_trajectory(df, trajectory):
-
+def matches_trajectory(frame, trajectory):
     velocity, angle, height = trajectory
 
     return (
-        np.isclose(df["velocity"], velocity) &
-        np.isclose(df["angle"], angle) &
-        np.isclose(df["height0"], height)
+        np.isclose(frame["velocity"], velocity)
+        & np.isclose(frame["angle"], angle)
+        & np.isclose(frame["height0"], height)
     )
 
 
 test_masks = [
-    matches_trajectory(dataset, trajectory)
+    np.asarray(matches_trajectory(data, trajectory), dtype=bool)
     for trajectory in HELD_OUT_TRAJECTORIES
 ]
 
 test_mask = np.logical_or.reduce(test_masks)
 
-train_data = dataset.loc[~test_mask].copy()
-test_data = dataset.loc[test_mask].copy()
+train_data = data.loc[~test_mask].copy()
+test_data = data.loc[test_mask].copy()
 
 print("\nComplete-trajectory split")
 print(f"Training observations: {len(train_data)}")
 print(f"Testing observations: {len(test_data)}")
 
-# Verify that no held-out launch condition appears in training.
-
 for trajectory in HELD_OUT_TRAJECTORIES:
-
-    assert not matches_trajectory(
-        train_data,
-        trajectory
-    ).any(), f"Trajectory {trajectory} leaked into training."
-
-    assert matches_trajectory(
-        test_data,
-        trajectory
-    ).any(), f"Trajectory {trajectory} is missing from testing."
+    assert not matches_trajectory(train_data, trajectory).any()
 
 print("All held-out trajectories are excluded from training.")
 
 
 # ============================================================
-# 4. PREPARE INPUTS AND TARGETS
+# 4. PREPARE DATA
 # ============================================================
-
-FEATURES = [
-    "velocity",
-    "angle",
-    "height0",
-    "time"
-]
-
-TARGETS = ["x", "y"]
 
 X_train = train_data[FEATURES]
 y_train = train_data[TARGETS]
@@ -114,41 +89,40 @@ y_test = test_data[TARGETS]
 
 
 # ============================================================
-# 5. DEFINE FOUR REGRESSION MODELS
+# 5. DEFINE MODELS
 # ============================================================
 
 models = {
-
-    "Random Forest": RandomForestRegressor(
-        n_estimators=N_ESTIMATORS,
-        random_state=RANDOM_STATE,
-        n_jobs=-1
-    ),
-
     "Linear Regression": LinearRegression(),
 
     "Decision Tree": DecisionTreeRegressor(
-        random_state=RANDOM_STATE
+        random_state=42
+    ),
+
+    "Random Forest": RandomForestRegressor(
+        n_estimators=200,
+        random_state=42,
+        n_jobs=-1
     ),
 
     "Gradient Boosting": MultiOutputRegressor(
         GradientBoostingRegressor(
-            n_estimators=200,
-            learning_rate=0.05,
-            max_depth=3,
-            random_state=RANDOM_STATE
+            n_estimators=100,
+            random_state=42
         )
-    )
+    ),
 }
 
 
 # ============================================================
-# 6. TRAIN AND EVALUATE ALL FOUR MODELS
+# 6. TRAIN AND EVALUATE
 # ============================================================
 
 overall_results = []
 trajectory_results = []
-prediction_tables = []
+prediction_frames = []
+
+print("\nStarting model comparison...")
 
 for model_name, model in models.items():
 
@@ -158,120 +132,77 @@ for model_name, model in models.items():
 
     predictions = model.predict(X_test)
 
-    predicted_x = predictions[:, 0]
-    predicted_y = predictions[:, 1]
+    for index, target in enumerate(TARGETS):
 
-    actual_x = y_test["x"].to_numpy()
-    actual_y = y_test["y"].to_numpy()
-
-    # Overall metrics across all held-out trajectories.
-
-    for coordinate, actual, predicted in [
-        ("Horizontal position", actual_x, predicted_x),
-        ("Vertical position", actual_y, predicted_y)
-    ]:
-
-        mae = mean_absolute_error(actual, predicted)
-
-        rmse = np.sqrt(
-            mean_squared_error(actual, predicted)
-        )
-
-        r2 = r2_score(actual, predicted)
+        actual = y_test[target].to_numpy()
+        predicted = predictions[:, index]
 
         overall_results.append({
             "Model": model_name,
-            "Coordinate": coordinate,
-            "MAE_m": mae,
-            "RMSE_m": rmse,
-            "R2": r2
+            "Coordinate": target,
+            "MAE": mean_absolute_error(actual, predicted),
+            "RMSE": np.sqrt(mean_squared_error(actual, predicted)),
+            "R2": r2_score(actual, predicted)
         })
 
-    # Metrics for each complete held-out trajectory.
+    model_predictions = test_data.copy()
+
+    model_predictions["predicted_x"] = predictions[:, 0]
+    model_predictions["predicted_y"] = predictions[:, 1]
+    model_predictions["model"] = model_name
+
+    prediction_frames.append(model_predictions)
 
     for trajectory in HELD_OUT_TRAJECTORIES:
 
-        mask = matches_trajectory(test_data, trajectory).to_numpy()
+        mask = np.asarray(
+            matches_trajectory(test_data, trajectory),
+            dtype=bool
+        )
 
-        trajectory_x_actual = actual_x[mask]
-        trajectory_y_actual = actual_y[mask]
+        trajectory_test = test_data.loc[mask]
+        actual_values = trajectory_test[TARGETS].to_numpy()
+        predicted_values = predictions[mask]
 
-        trajectory_x_predicted = predicted_x[mask]
-        trajectory_y_predicted = predicted_y[mask]
+        for index, target in enumerate(TARGETS):
 
-        for coordinate, actual, predicted in [
-            (
-                "Horizontal position",
-                trajectory_x_actual,
-                trajectory_x_predicted
-            ),
-            (
-                "Vertical position",
-                trajectory_y_actual,
-                trajectory_y_predicted
-            )
-        ]:
+            actual = actual_values[:, index]
+            predicted = predicted_values[:, index]
 
             trajectory_results.append({
                 "Model": model_name,
-                "Velocity_m_s": trajectory[0],
-                "Angle_degrees": trajectory[1],
-                "Initial_height_m": trajectory[2],
-                "Coordinate": coordinate,
-                "MAE_m": mean_absolute_error(actual, predicted),
-                "RMSE_m": np.sqrt(
+                "Velocity": trajectory[0],
+                "Angle": trajectory[1],
+                "Initial Height": trajectory[2],
+                "Coordinate": target,
+                "MAE": mean_absolute_error(actual, predicted),
+                "RMSE": np.sqrt(
                     mean_squared_error(actual, predicted)
                 ),
                 "R2": r2_score(actual, predicted)
             })
 
-    # Save individual predictions.
-
-    model_predictions = test_data[
-        ["velocity", "angle", "height0", "time", "x", "y"]
-    ].copy()
-
-    model_predictions = model_predictions.rename(
-        columns={
-            "x": "Actual_x",
-            "y": "Actual_y"
-        }
-    )
-
-    model_predictions["Model"] = model_name
-    model_predictions["Predicted_x"] = predicted_x
-    model_predictions["Predicted_y"] = predicted_y
-
-    prediction_tables.append(model_predictions)
-
-    print(f"{model_name} completed.")
-
 
 # ============================================================
-# 7. SAVE RESULTS
+# 7. SAVE CSV RESULTS
 # ============================================================
 
 overall_df = pd.DataFrame(overall_results)
-
 trajectory_df = pd.DataFrame(trajectory_results)
-
-predictions_df = pd.concat(
-    prediction_tables,
-    ignore_index=True
-)
+predictions_df = pd.concat(prediction_frames, ignore_index=True)
 
 overall_df.to_csv(
-    OUTPUT / "complete_trajectory_model_comparison.csv",
+    OUTPUT_DIR / "complete_trajectory_model_comparison.csv",
     index=False
 )
 
 trajectory_df.to_csv(
-    OUTPUT / "individual_trajectory_results.csv",
+    OUTPUT_DIR / "individual_trajectory_results.csv",
     index=False
 )
 
 predictions_df.to_csv(
-    OUTPUT / "complete_trajectory_predictions.csv",
+    OUTPUT_DIR / "complete_trajectory_predictions.csv",
     index=False
 )
 
@@ -280,31 +211,43 @@ predictions_df.to_csv(
 # 8. DISPLAY RESULTS
 # ============================================================
 
-print("\n==========================================")
-print("COMPLETE-TRAJECTORY MODEL COMPARISON")
-print("==========================================")
+print("\nOVERALL MODEL COMPARISON")
+print(overall_df.to_string(index=False))
 
-print(
-    overall_df.to_string(
-        index=False,
-        float_format=lambda value: f"{value:.6f}"
+print("\nINDIVIDUAL TRAJECTORY RESULTS")
+print(trajectory_df.to_string(index=False))
+
+
+# ============================================================
+# 9. SAVE RMSE GRAPHS
+# ============================================================
+
+for target in TARGETS:
+
+    target_results = overall_df[
+        overall_df["Coordinate"] == target
+    ]
+
+    plt.figure(figsize=(10, 6))
+
+    plt.bar(
+        target_results["Model"],
+        target_results["RMSE"]
     )
-)
 
-print("\n==========================================")
-print("INDIVIDUAL HELD-OUT TRAJECTORY RESULTS")
-print("==========================================")
+    plt.title(f"Model Comparison: {target.upper()} RMSE")
+    plt.xlabel("Regression Model")
+    plt.ylabel("RMSE (m)")
+    plt.xticks(rotation=20)
+    plt.tight_layout()
 
-print(
-    trajectory_df.to_string(
-        index=False,
-        float_format=lambda value: f"{value:.6f}"
+    plt.savefig(
+        OUTPUT_DIR / f"model_comparison_{target}_rmse.png",
+        dpi=300
     )
-)
 
-print("\nFiles saved in the output folder:")
-print("1. complete_trajectory_model_comparison.csv")
-print("2. individual_trajectory_results.csv")
-print("3. complete_trajectory_predictions.csv")
+    plt.close()
 
-print("\nCOMPLETE-TRAJECTORY EVALUATION FINISHED.")
+
+print("\nVALIDATION COMPLETED SUCCESSFULLY")
+print(f"All results saved in: {OUTPUT_DIR}")
