@@ -39,6 +39,14 @@ assert np.isclose(phet["time"].iloc[0], 0.0)
 assert np.isclose(phet["range"].iloc[0], 0.0)
 assert np.isclose(phet["height"].iloc[0], 10.0)
 
+assert phet["time"].between(0, 5).all(), (
+    "PhET measurement times must be within 0–5 seconds."
+)
+
+assert phet["time"].is_monotonic_increasing, (
+    "PhET times must be in chronological order."
+)
+
 print("\nPhET validation data loaded.")
 print(f"Measurements: {len(phet)}")
 print("Initial PhET conditions verified.")
