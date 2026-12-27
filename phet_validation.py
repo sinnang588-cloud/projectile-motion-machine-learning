@@ -22,9 +22,26 @@ phet = pd.read_csv(
     BASE / "phet_data" / "validation_data.csv"
 )
 
+required_columns = {"time", "range", "height"}
+
+if not required_columns.issubset(phet.columns):
+    raise ValueError(
+        "PhET CSV must contain: time, range, height"
+    )
+
+phet = phet.sort_values("time").reset_index(drop=True)
+
+assert len(phet) == 22, (
+    f"Expected 22 measurements, found {len(phet)}"
+)
+
+assert np.isclose(phet["time"].iloc[0], 0.0)
+assert np.isclose(phet["range"].iloc[0], 0.0)
+assert np.isclose(phet["height"].iloc[0], 10.0)
+
 print("\nPhET validation data loaded.")
 print(f"Measurements: {len(phet)}")
-
+print("Initial PhET conditions verified.")
 
 # ============================================================
 # 2. Generate theoretical training dataset
